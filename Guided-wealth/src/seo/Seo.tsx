@@ -5,6 +5,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { buildHeadTags } from './headTags';
+import { BLOG_SEO_UPDATED_EVENT } from './seoConfig';
 
 interface SeoProps {
   pathname?: string;
@@ -40,6 +41,9 @@ export default function Seo({ pathname }: SeoProps) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     applyTags(path);
+    const updateBlogSeo = () => applyTags(path);
+    window.addEventListener(BLOG_SEO_UPDATED_EVENT, updateBlogSeo);
+    return () => window.removeEventListener(BLOG_SEO_UPDATED_EVENT, updateBlogSeo);
   }, [path]);
 
   return null;

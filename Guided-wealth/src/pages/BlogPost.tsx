@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  getPrerenderPostBySlug,
   fetchPostBySlug,
   postImage,
+  postImageAlt,
   postCategories,
   formatDate,
-  htmlToText,
   type WPPost,
 } from '../lib/wp';
+import { registerBlogPostForSeo } from '../seo/seoConfig';
 
 /* Scoped under .gwp — article reading view matching the brand */
 const css = `
@@ -23,7 +25,7 @@ font-family:'Nunito Sans',system-ui,sans-serif;background:var(--bg);color:var(--
 .gwp .meta .dot{width:4px;height:4px;border-radius:50%;background:var(--line)}
 .gwp .meta time{color:var(--mut)}
 .gwp h1{font-family:'Cormorant Garamond',Georgia,serif;font-weight:700;font-size:clamp(2rem,4.6vw,3.1rem);line-height:1.12;color:var(--navy);margin-bottom:24px}
-.gwp .hero{width:100%;aspect-ratio:16/9;border-radius:14px;background:linear-gradient(135deg,#0b1f4d,#1c3a6e);background-size:cover;background-position:center;margin-bottom:36px;border:1px solid var(--line)}
+.gwp .hero{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;background:linear-gradient(135deg,#0b1f4d,#1c3a6e);margin-bottom:36px;border:1px solid var(--line)}
 .gwp .prose{font-size:1.06rem;color:#2c3a58}
 .gwp .prose p{margin:0 0 20px}
 .gwp .prose h2,.gwp .prose h3{font-family:'Cormorant Garamond',Georgia,serif;color:var(--navy);margin:32px 0 14px;line-height:1.2}
@@ -41,20 +43,22 @@ font-family:'Nunito Sans',system-ui,sans-serif;background:var(--bg);color:var(--
 
 export default function BlogPost() {
   const { slug } = useParams<{ slug: string }>();
-  const [post, setPost] = useState<WPPost | null | undefined>(undefined); // undefined = loading, null = not found
+  const [post, setPost] = useState<WPPost | null | undefined>(
+    () => (slug ? getPrerenderPostBySlug(slug) : undefined),
+  ); // undefined = loading, null = not found
 
   useEffect(() => {
     let alive = true;
     setPost(undefined);
     if (!slug) { setPost(null); return; }
-    fetchPostBySlug(slug).then((p) => { if (alive) setPost(p); });
+    fetchPostBySlug(slug).then((p) => {
+      if (alive) {
+        if (p) registerBlogPostForSeo(slug, p);
+        setPost(p);
+      }
+    });
     return () => { alive = false; };
   }, [slug]);
-
-  useEffect(() => {
-    if (post) document.title = `${htmlToText(post.title.rendered)} · Guided Wealthy`;
-    return () => { document.title = 'Guided Wealthy'; };
-  }, [post]);
 
   let inner: React.ReactNode;
   if (post === undefined) {
@@ -88,7 +92,7 @@ export default function BlogPost() {
           <time dateTime={post.date}>{formatDate(post.date)}</time>
         </div>
         <h1 dangerouslySetInnerHTML={{ __html: post.title.rendered }} />
-        {img && <div className="hero" style={{ backgroundImage: `url(${img})` }} />}
+        {img && <img className="hero" src={img} alt={postImageAlt(post)} />}
         <div className="prose" dangerouslySetInnerHTML={{ __html: post.content?.rendered ?? post.excerpt.rendered }} />
         <div style={{ marginTop: 40 }}>
           <Link to="/blog" className="back">← Back to all articles</Link>

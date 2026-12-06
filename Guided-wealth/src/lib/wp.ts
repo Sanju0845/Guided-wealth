@@ -5,20 +5,33 @@
 
 export interface WPPost {
   id: number;
+  author?: number;
   slug: string;
   date: string;
+  date_gmt?: string;
+  modified?: string;
+  modified_gmt?: string;
   link: string;
   title: { rendered: string };
   excerpt: { rendered: string };
   content?: { rendered: string };
   jetpack_featured_media_url?: string;
   _embedded?: {
-    'wp:featuredmedia'?: Array<{ source_url?: string }>;
+    'wp:featuredmedia'?: Array<{ source_url?: string; alt_text?: string }>;
     'wp:term'?: Array<Array<{ name: string }>>;
+    author?: Array<{ name?: string; link?: string }>;
   };
 }
 
 const BASE = (import.meta.env.VITE_WP_API_URL as string | undefined)?.replace(/\/+$/, '');
+
+/** A post supplied by the build-time prerenderer for static blog pages. */
+export function getPrerenderPostBySlug(slug: string): WPPost | undefined {
+  const global = globalThis as typeof globalThis & {
+    __PRERENDER_BLOG_POSTS__?: Record<string, WPPost>;
+  };
+  return global.__PRERENDER_BLOG_POSTS__?.[slug];
+}
 
 /** True when a WordPress base URL is configured. */
 export function wpEnabled(): boolean {
@@ -63,6 +76,20 @@ export function postImage(post: WPPost): string | undefined {
     post._embedded?.['wp:featuredmedia']?.[0]?.source_url ||
     undefined
   );
+}
+
+/** Best available descriptive alt text for a post's featured image. */
+export function postImageAlt(post: WPPost): string {
+  const altText = post._embedded?.['wp:featuredmedia']?.[0]?.alt_text?.trim();
+  if (altText) return altText;
+  const title = post.title.rendered
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .trim();
+  return title ? `Featured image for ${title}` : 'Featured image';
 }
 
 /** Category names for a post (empty when none). _embed returns [[categories],[tags]]. */

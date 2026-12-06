@@ -9,6 +9,7 @@ import {
   organizationLd,
   websiteLd,
   breadcrumbLd,
+  articleLd,
   type SeoEntry,
 } from './seoConfig';
 
@@ -35,6 +36,7 @@ export function buildHeadTags(pathname: string): HeadTag[] {
   const seo = getSeoForPath(path) ?? FALLBACK;
   const canonical = `${SITE_URL}${path === '/' ? '/' : path}`;
   const isHome = path === '/';
+  const image = seo.ogType === 'article' ? seo.image : DEFAULT_OG_IMAGE;
 
   const tags: HeadTag[] = [
     { tag: 'title', attrs: {}, content: seo.title },
@@ -49,25 +51,32 @@ export function buildHeadTags(pathname: string): HeadTag[] {
 
   // Open Graph
   tags.push(
-    { tag: 'meta', attrs: { property: 'og:type', content: 'website' } },
+    { tag: 'meta', attrs: { property: 'og:type', content: seo.ogType || 'website' } },
     { tag: 'meta', attrs: { property: 'og:site_name', content: 'Guided Wealthy' } },
     { tag: 'meta', attrs: { property: 'og:url', content: canonical } },
     { tag: 'meta', attrs: { property: 'og:title', content: seo.title } },
     { tag: 'meta', attrs: { property: 'og:description', content: seo.description } },
-    { tag: 'meta', attrs: { property: 'og:image', content: DEFAULT_OG_IMAGE } },
     { tag: 'meta', attrs: { property: 'og:locale', content: 'en_IN' } },
   );
+  if (image) tags.push({ tag: 'meta', attrs: { property: 'og:image', content: image } });
 
   // Twitter
   tags.push(
     { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
     { tag: 'meta', attrs: { name: 'twitter:title', content: seo.title } },
     { tag: 'meta', attrs: { name: 'twitter:description', content: seo.description } },
-    { tag: 'meta', attrs: { name: 'twitter:image', content: DEFAULT_OG_IMAGE } },
   );
+  if (image) tags.push({ tag: 'meta', attrs: { name: 'twitter:image', content: image } });
 
   // JSON-LD
-  if (isHome) {
+  const article = articleLd(path, seo);
+  if (article) {
+    tags.push({
+      tag: 'script',
+      attrs: { type: 'application/ld+json', 'data-seo': 'article' },
+      content: JSON.stringify(article),
+    });
+  } else if (isHome) {
     tags.push(
       { tag: 'script', attrs: { type: 'application/ld+json', 'data-seo': 'org' }, content: JSON.stringify(organizationLd()) },
       { tag: 'script', attrs: { type: 'application/ld+json', 'data-seo': 'site' }, content: JSON.stringify(websiteLd()) },
@@ -94,11 +103,15 @@ export function headTagsToString(tags: HeadTag[]): string {
       const attrStr = Object.entries(t.attrs)
         .map(([k, v]) => `${k}="${esc(v)}"`)
         .join(' ');
-      if (t.tag === 'title') return `<title>${esc(t.content ?? '')}</title>`;
-      if (t.tag === 'script') return `<script ${attrStr}>${t.content ?? ''}</script>`;
-      if (t.tag === 'link') return `<link ${attrStr} />`;
+      const managedAttrs = [attrStr, 'data-seoinject="1"'].filter(Boolean).join(' ');
+      if (t.tag === 'title') return `<title ${managedAttrs}>${esc(t.content ?? '')}</title>`;
+      if (t.tag === 'script') {
+        const content = t.content ?? '';
+        return `<script ${managedAttrs}>${content.replace(/</g, '\\u003c')}</script>`;
+      }
+      if (t.tag === 'link') return `<link ${managedAttrs} />`;
       // meta
-      return `<meta ${attrStr} />`;
+      return `<meta ${managedAttrs} />`;
     })
     .join('\n    ');
 }

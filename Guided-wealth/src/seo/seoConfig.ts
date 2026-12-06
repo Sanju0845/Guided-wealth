@@ -18,6 +18,14 @@ export interface SeoEntry {
   title: string;
   description: string;
   noindex?: boolean;
+  image?: string;
+  ogType?: 'website' | 'article';
+  article?: {
+    datePublished: string;
+    dateModified: string;
+    authorName?: string;
+    authorUrl?: string;
+  };
 }
 
 /** Decode HTML entities without DOM (works in Node prerender too). */
@@ -31,6 +39,14 @@ export function decodeEntities(html: string): string {
     .replace(/&lsquo;|&rsquo;/g, "'")
     .replace(/&hellip;/g, '…')
     .replace(/&ndash;|&mdash;/g, '–')
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (_match, code: string) => {
+      const value = code[0].toLowerCase() === 'x'
+        ? Number.parseInt(code.slice(1), 16)
+        : Number.parseInt(code, 10);
+      return Number.isFinite(value) && value >= 0 && value <= 0x10ffff
+        ? String.fromCodePoint(value)
+        : '';
+    })
     .replace(/<[^>]*>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -38,7 +54,10 @@ export function decodeEntities(html: string): string {
 
 /** Strip HTML to plain text (WordPress excerpts contain <p>, […] etc). */
 function excerptToText(raw: string): string {
-  return decodeEntities(raw).replace(/\[…\]|\[\.\.\.\]/g, '').trim();
+  return decodeEntities(raw)
+    .replace(/&hellip;/gi, '…')
+    .replace(/\[…\]|\[\.\.\.\]/g, '')
+    .trim();
 }
 
 // ── Hand-written metadata for the core marketing pages ──────────────
@@ -200,10 +219,42 @@ for (const section of calculatorData) {
   }
 }
 
+interface PrerenderBlogPost {
+  title: { rendered: string };
+  excerpt: { rendered: string };
+  date: string;
+  date_gmt?: string;
+  modified?: string;
+  modified_gmt?: string;
+  author?: number;
+  link?: string;
+  jetpack_featured_media_url?: string;
+  _embedded?: {
+    'wp:featuredmedia'?: Array<{ source_url?: string }>;
+    author?: Array<{ name?: string; link?: string }>;
+  };
+}
+
 /** Blog posts discovered at prerender time (injected as a global). */
-function prerenderBlogPosts(): Record<string, { title: string; excerpt: string; date: string }> {
-  const w = globalThis as { __PRERENDER_BLOG_POSTS__?: Record<string, { title: string; excerpt: string; date: string }> };
-  return w.__PRERENDER_BLOG_POSTS__ ?? {};
+function prerenderBlogPosts(): Record<string, PrerenderBlogPost> {
+  const w = globalThis as {
+    __PRERENDER_BLOG_POSTS__?: Record<string, PrerenderBlogPost>;
+    __PRERENDER_BLOG_SEO__?: Record<string, PrerenderBlogPost>;
+  };
+  return w.__PRERENDER_BLOG_SEO__ ?? w.__PRERENDER_BLOG_POSTS__ ?? {};
+}
+
+export const BLOG_SEO_UPDATED_EVENT = 'guidedwealthy:blog-seo-updated';
+
+export function registerBlogPostForSeo(slug: string, post: PrerenderBlogPost): void {
+  const w = globalThis as typeof globalThis & {
+    __PRERENDER_BLOG_SEO__?: Record<string, PrerenderBlogPost>;
+  };
+  w.__PRERENDER_BLOG_SEO__ ??= {};
+  w.__PRERENDER_BLOG_SEO__[slug] = post;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(BLOG_SEO_UPDATED_EVENT));
+  }
 }
 
 /** Resolve SEO metadata for any pathname. Returns null for unknown routes. */
@@ -217,9 +268,23 @@ export function getSeoForPath(pathname: string): SeoEntry | null {
   if (blog) {
     const post = prerenderBlogPosts()[blog[1]];
     if (post) {
+      const author = post._embedded?.author?.[0];
+      const image = post.jetpack_featured_media_url ||
+        post._embedded?.['wp:featuredmedia']?.[0]?.source_url;
       return {
-        title: `${decodeEntities(post.title)} | Guided Wealthy Blog`,
-        description: excerptToText(post.excerpt).slice(0, 180) || 'Read the latest article on the Guided Wealthy blog.',
+        title: `${decodeEntities(post.title.rendered)} | Guided Wealthy Blog`,
+        description: excerptToText(post.excerpt.rendered).slice(0, 180) ||
+          `Read ${decodeEntities(post.title.rendered)} on the Guided Wealthy blog.`,
+        image,
+        ogType: 'article',
+        article: {
+          datePublished: post.date_gmt ? `${post.date_gmt}Z` : post.date,
+          dateModified: post.modified_gmt
+            ? `${post.modified_gmt}Z`
+            : post.modified || post.date,
+          authorName: author?.name,
+          authorUrl: author?.link,
+        },
       };
     }
     const human = blog[1].replace(/-/g, ' ');
@@ -284,4 +349,34 @@ export function breadcrumbLd(pathname: string, title: string): object {
     });
   }
   return { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: items };
+}
+
+export function articleLd(pathname: string, seo: SeoEntry): object | null {
+  if (!seo.article) return null;
+  const path = pathname.replace(/\/+$/, '') || '/';
+  const canonical = `${SITE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+  const schema: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    headline: seo.title.split(' | ')[0],
+    description: seo.description,
+    datePublished: seo.article.datePublished,
+    dateModified: seo.article.dateModified,
+    publisher: {
+      '@type': 'Organization',
+      name: SITE_NAME,
+      url: SITE_URL,
+      logo: { '@type': 'ImageObject', url: `${SITE_URL}/assets/logo.png` },
+    },
+    mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
+  };
+  if (seo.image) schema.image = [seo.image];
+  if (seo.article.authorName) {
+    schema.author = {
+      '@type': 'Person',
+      name: seo.article.authorName,
+      ...(seo.article.authorUrl ? { url: seo.article.authorUrl } : {}),
+    };
+  }
+  return schema;
 }
